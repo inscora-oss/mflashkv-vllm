@@ -8,7 +8,7 @@
 **`mflashkv-vllm`** is an out-of-tree `vllm.general_plugins` plugin that adds a **GPU-initiated raw-NVMe cold KV-cache secondary tier** (`type: "mflashkv"`) to [ReVolta](https://github.com/Leonccaa/ReVolta) and [vLLM](https://github.com/vllm-project/vllm) builds (including ROCm forks such as Radiance) that provide `TieringOffloadingSpec` / `SecondaryTierFactory` — without requiring a fork of the engine.
 
 It wraps **MiniMax-AI's [MFlashKV](https://github.com/MiniMax-AI/MFlashKV)** (MIT) via a single backend-agnostic C ABI bridge (`libmflashkv_bridge.so`) supporting both:
-- **NVIDIA CUDA (`SM70–SM90+`):** [inscora-oss/MFlashKV-PLE-sm70](https://github.com/inscora-oss/MFlashKV-PLE-sm70) (MIT)
+- **NVIDIA CUDA (`SM70–SM90+`):** [inscora-oss/MFlashKV-PLE-sm70-plus](https://github.com/inscora-oss/MFlashKV-PLE-sm70-plus) (MIT)
 - **AMD ROCm / HIP (`RDNA 2 / 3 / 3.5 / 4`):** [inscora-oss/MFlashKV-PLE-RDNA](https://github.com/inscora-oss/MFlashKV-PLE-RDNA) (MIT)
 
 ---
@@ -35,7 +35,7 @@ It wraps **MiniMax-AI's [MFlashKV](https://github.com/MiniMax-AI/MFlashKV)** (MI
 - **Internal interface stability:** `vllm.v1.kv_offload.tiering` is an internal vLLM/ReVolta interface rather than a versioned stable plugin API, so upstream refactors may require updating `mflashkv-vllm`.
 - **Volatile index across restarts:** The block-hash-to-LBA index lives in host RAM (matching the CPU offload tier's lifecycle) and resets on server restart.
 - **GPU architectures:**
-  - **NVIDIA CUDA (`BACKEND=cuda`):** Built against [MFlashKV-PLE-sm70](https://github.com/inscora-oss/MFlashKV-PLE-sm70) (`sm_70` Volta V100 through `sm_90+` Hopper, including `sm_80` Ampere and `sm_89` Ada). Live end-to-end validation has been performed on 4× NVIDIA Tesla V100-PCIE-32GB (SM70).
+  - **NVIDIA CUDA (`BACKEND=cuda`):** Built against [MFlashKV-PLE-sm70-plus](https://github.com/inscora-oss/MFlashKV-PLE-sm70-plus) (`sm_70` Volta V100 through `sm_90+` Hopper, including `sm_80` Ampere and `sm_89` Ada). Live end-to-end validation has been performed on 4× NVIDIA Tesla V100-PCIE-32GB (SM70).
   - **AMD ROCm / HIP (`BACKEND=hip`):** Built against [MFlashKV-PLE-RDNA](https://github.com/inscora-oss/MFlashKV-PLE-RDNA) covering **RDNA 4** (`gfx1201`, `gfx1200`, `gfx12-generic`), **RDNA 3.5** (`gfx1151`, `gfx1150`), **RDNA 3** (`gfx1100`–`gfx1103`, `gfx11-generic`), **RDNA 2** (`gfx1030`–`gfx1036`, `gfx10-3-generic`), and experimental **RDNA 1** (`gfx1010`–`gfx1012`).
 
 ---
@@ -43,14 +43,14 @@ It wraps **MiniMax-AI's [MFlashKV](https://github.com/MiniMax-AI/MFlashKV)** (MI
 ## Prerequisites
 
 1. **Dedicated raw NVMe SSD** unbound from the Linux `nvme` driver and bound to **`mflashkv_target.ko`** (exposing `/dev/mflashkv_target`):
-   - **NVIDIA CUDA:** Follow the [Quick User Guide in MFlashKV-PLE-sm70](https://github.com/inscora-oss/MFlashKV-PLE-sm70#quick-user-guide-normal-nvme-hardware).
+   - **NVIDIA CUDA:** Follow the [Quick User Guide in MFlashKV-PLE-sm70-plus](https://github.com/inscora-oss/MFlashKV-PLE-sm70-plus#quick-user-guide-normal-nvme-hardware).
    - **AMD RDNA:** Follow the [RDNA Build Guide in MFlashKV-PLE-RDNA](https://github.com/inscora-oss/MFlashKV-PLE-RDNA/blob/main/docs/RDNA_BUILD_GUIDE.md) (`make target TRANSPORT=local`, then load with `shadow_db=1 enable_hmb=1 queue_count=8 queue_depth=256`).
 2. **Built MFlashKV local initiator static library:**
 
-   **Option 1 — NVIDIA CUDA (`MFlashKV-PLE-sm70`):**
+   **Option 1 — NVIDIA CUDA (`MFlashKV-PLE-sm70-plus`):**
    ```sh
-   git clone https://github.com/inscora-oss/MFlashKV-PLE-sm70.git
-   cd MFlashKV-PLE-sm70
+   git clone https://github.com/inscora-oss/MFlashKV-PLE-sm70-plus.git
+   cd MFlashKV-PLE-sm70-plus
    # Set ARCH to match your GPU: sm_70 (V100), sm_80 (A100), sm_89 (L40S), sm_90 (H100)
    make -j cuda-local ARCH=sm_70 DEPTH=256
    ```
@@ -74,18 +74,18 @@ It wraps **MiniMax-AI's [MFlashKV](https://github.com/MiniMax-AI/MFlashKV)** (MI
 
 Build `libmflashkv_bridge.so` inside the same OS + CUDA/ROCm runtime environment as your vLLM/ReVolta installation so `libstdc++` and `libcudart` / `libamdhip64` match. The `Makefile` auto-detects `BACKEND=hip` vs `BACKEND=cuda` from `ARCH` (`gfx*`/`native` vs `sm_*`) or `MFLASHKV_ROOT`, or you can set `BACKEND` explicitly.
 
-#### NVIDIA CUDA (`MFlashKV-PLE-sm70`)
+#### NVIDIA CUDA (`MFlashKV-PLE-sm70-plus`)
 
 ```sh
 git clone https://github.com/inscora-oss/mflashkv-vllm.git
 cd mflashkv-vllm
 
 # Option A: install system-wide into /usr/local/lib/libmflashkv_bridge.so
-make bridge BACKEND=cuda MFLASHKV_ROOT=/path/to/MFlashKV-PLE-sm70 ARCH=sm_70 DEPTH=256
+make bridge BACKEND=cuda MFLASHKV_ROOT=/path/to/MFlashKV-PLE-sm70-plus ARCH=sm_70 DEPTH=256
 sudo make install-bridge
 
 # Option B: bundle libmflashkv_bridge.so directly inside the Python package
-make bundle-bridge BACKEND=cuda MFLASHKV_ROOT=/path/to/MFlashKV-PLE-sm70 ARCH=sm_70 DEPTH=256
+make bundle-bridge BACKEND=cuda MFLASHKV_ROOT=/path/to/MFlashKV-PLE-sm70-plus ARCH=sm_70 DEPTH=256
 ```
 
 #### AMD ROCm / HIP (`MFlashKV-PLE-RDNA`)
@@ -233,4 +233,4 @@ make test
 ## Attribution & License
 
 - Licensed under the **Apache License 2.0** (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
-- Built on **MiniMax-AI's [MFlashKV](https://github.com/MiniMax-AI/MFlashKV)** (MIT) via [inscora-oss/MFlashKV-PLE-sm70](https://github.com/inscora-oss/MFlashKV-PLE-sm70) (MIT, CUDA) and [inscora-oss/MFlashKV-PLE-RDNA](https://github.com/inscora-oss/MFlashKV-PLE-RDNA) (MIT, ROCm/HIP), and the secondary KV-tiering interfaces of [vLLM](https://github.com/vllm-project/vllm) and [ReVolta](https://github.com/Leonccaa/ReVolta) (Apache-2.0).
+- Built on **MiniMax-AI's [MFlashKV](https://github.com/MiniMax-AI/MFlashKV)** (MIT) via [inscora-oss/MFlashKV-PLE-sm70-plus](https://github.com/inscora-oss/MFlashKV-PLE-sm70-plus) (MIT, CUDA) and [inscora-oss/MFlashKV-PLE-RDNA](https://github.com/inscora-oss/MFlashKV-PLE-RDNA) (MIT, ROCm/HIP), and the secondary KV-tiering interfaces of [vLLM](https://github.com/vllm-project/vllm) and [ReVolta](https://github.com/Leonccaa/ReVolta) (Apache-2.0).

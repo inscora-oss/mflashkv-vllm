@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 //
 // C ABI bridge wrapping MFlashKV local NVMe transport for both:
-//   - NVIDIA CUDA (https://github.com/inscora-oss/MFlashKV-PLE-sm70)
+//   - NVIDIA CUDA (https://github.com/inscora-oss/MFlashKV-PLE-sm70-plus)
 //   - AMD ROCm/HIP (https://github.com/inscora-oss/MFlashKV-PLE-RDNA)
 // Both forked from MiniMax-AI/MFlashKV under the MIT license.
 #pragma once

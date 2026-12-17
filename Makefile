@@ -26,7 +26,7 @@ ifeq ($(RESOLVED_BACKEND),hip)
   MFLASHKV_ROOT ?= ../MFlashKV-PLE-RDNA
   ARCH          ?= native
 else ifeq ($(RESOLVED_BACKEND),cuda)
-  MFLASHKV_ROOT ?= ../MFlashKV-PLE-sm70
+  MFLASHKV_ROOT ?= ../MFlashKV-PLE-sm70-plus
   ARCH          ?= sm_70
 else
   $(error Unsupported BACKEND '$(RESOLVED_BACKEND)'. Expected 'cuda', 'hip', or 'auto')

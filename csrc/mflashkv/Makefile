@@ -2,12 +2,12 @@
 # SPDX-FileCopyrightText: Copyright 2026 Inscora and contributors
 #
 # Build libmflashkv_bridge.so against either:
-#   - CUDA: https://github.com/inscora-oss/MFlashKV-PLE-sm70 (SM70-SM90+)
+#   - CUDA: https://github.com/inscora-oss/MFlashKV-PLE-sm70-plus (SM70-SM90+)
 #   - HIP:  https://github.com/inscora-oss/MFlashKV-PLE-RDNA (AMD RDNA2/3/3.5/4)
 #
 # Examples:
 #   # NVIDIA CUDA (Volta / Ampere / Ada / Hopper):
-#   make -C csrc/mflashkv BACKEND=cuda MFLASHKV_ROOT=/path/to/MFlashKV-PLE-sm70 ARCH=sm_70 DEPTH=256
+#   make -C csrc/mflashkv BACKEND=cuda MFLASHKV_ROOT=/path/to/MFlashKV-PLE-sm70-plus ARCH=sm_70 DEPTH=256
 #
 #   # AMD ROCm / HIP (RDNA2 / RDNA3 / RDNA3.5 / RDNA4):
 #   make -C csrc/mflashkv BACKEND=hip MFLASHKV_ROOT=/path/to/MFlashKV-PLE-RDNA ARCH=gfx1201 DEPTH=256
@@ -38,7 +38,7 @@ TARGET := libmflashkv_bridge.so
 OBJ    := mflashkv_bridge_$(RESOLVED_BACKEND).o
 
 ifeq ($(RESOLVED_BACKEND),cuda)
-  MFLASHKV_ROOT ?= ../../../MFlashKV-PLE-sm70
+  MFLASHKV_ROOT ?= ../../../MFlashKV-PLE-sm70-plus
   CUDA_HOME     ?= /usr/local/cuda
   ARCH          ?= sm_70
   ARCH_DIR      := $(subst $(space),+,$(strip $(ARCH)))

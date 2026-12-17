@@ -5,7 +5,7 @@
 Stores evicted KV-cache (and Mamba/GDN recurrent state) pages directly on a
 raw NVMe namespace or LBA slice driven by ``mflashkv_target.ko`` and
 ``libmflashkv_bridge.so`` (GPU-initiated sliding-window PRP-list multi-page
-slabs via https://github.com/inscora-oss/MFlashKV-PLE-sm70 on NVIDIA CUDA or
+slabs via https://github.com/inscora-oss/MFlashKV-PLE-sm70-plus on NVIDIA CUDA or
 https://github.com/inscora-oss/MFlashKV-PLE-RDNA on AMD ROCm/HIP, both forked
 from MiniMax-AI/MFlashKV).
 
