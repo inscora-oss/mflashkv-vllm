@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 //
-// C ABI bridge wrapping MFlashKV CUDA local NVMe transport
-// (https://github.com/inscora-oss/MFlashKV-PLE-sm70, forked from
-// MiniMax-AI/MFlashKV under MIT license).
+// C ABI bridge wrapping MFlashKV local NVMe transport for both:
+//   - NVIDIA CUDA (https://github.com/inscora-oss/MFlashKV-PLE-sm70)
+//   - AMD ROCm/HIP (https://github.com/inscora-oss/MFlashKV-PLE-RDNA)
+// Both forked from MiniMax-AI/MFlashKV under the MIT license.
 #pragma once
 
 #include <stdint.h>
@@ -32,14 +33,14 @@ int mflashkv_bridge_close(void* handle);
 int mflashkv_bridge_read_slabs_gpu(void* handle, const uint64_t* first_blocks,
                                    const uint32_t* block_counts,
                                    const uint64_t* gpu_ptrs, uint32_t num_slabs,
-                                   void* cuda_stream, int sync);
+                                   void* gpu_stream, int sync);
 
-int mflashkv_bridge_sync_stream(void* handle, void* cuda_stream);
+int mflashkv_bridge_sync_stream(void* handle, void* gpu_stream);
 
 int mflashkv_bridge_write_slabs_gpu(void* handle, const uint64_t* first_blocks,
                                     const uint32_t* block_counts,
                                     const uint64_t* gpu_ptrs,
-                                    uint32_t num_slabs, void* cuda_stream,
+                                    uint32_t num_slabs, void* gpu_stream,
                                     int fua, int sync);
 
 int mflashkv_bridge_read_host(void* handle, uint64_t first_block,
@@ -51,6 +52,7 @@ int mflashkv_bridge_write_host(void* handle, uint64_t first_block,
 
 int mflashkv_bridge_get_stats(void* handle, MFlashKVStats* out);
 void mflashkv_bridge_reset_stats(void* handle);
+const char* mflashkv_bridge_backend(void);
 
 #ifdef __cplusplus
 }

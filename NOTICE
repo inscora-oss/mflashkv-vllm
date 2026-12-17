@@ -14,7 +14,12 @@ This project integrates with and builds upon:
    SM70-SM90+ CUDA local NVMe port, consumer/DRAM-less NVMe shadow-doorbell
    support, and multi-page PRP-list slab streaming (run_slab_batches).
 
-3. vLLM and ReVolta (Apache License 2.0)
+3. inscora-oss/MFlashKV-PLE-RDNA (MIT License)
+   https://github.com/inscora-oss/MFlashKV-PLE-RDNA
+   AMD RDNA 2/3/3.5/4 ROCm/HIP local NVMe port, shadow-doorbell support, and
+   multi-page PRP-list slab streaming (mflashkv::hip::run_slab_batches).
+
+4. vLLM and ReVolta (Apache License 2.0)
    https://github.com/vllm-project/vllm
    https://github.com/Leonccaa/ReVolta
    Secondary KV-cache tiering interfaces (TieringOffloadingSpec,

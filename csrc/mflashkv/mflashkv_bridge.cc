@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 //
-// C ABI bridge wrapping MFlashKV CUDA local NVMe transport
-// (https://github.com/inscora-oss/MFlashKV-PLE-sm70, forked from
-// MiniMax-AI/MFlashKV under MIT license).
+// C ABI bridge wrapping MFlashKV local NVMe transport for both:
+//   - NVIDIA CUDA (https://github.com/inscora-oss/MFlashKV-PLE-sm70)
+//   - AMD ROCm/HIP (https://github.com/inscora-oss/MFlashKV-PLE-RDNA)
+// Both forked from MiniMax-AI/MFlashKV under the MIT license.
 #include "mflashkv_bridge.h"
-
-#include <cuda_runtime.h>
 
 #include <cerrno>
 #include <chrono>
@@ -17,18 +16,113 @@
 #include <new>
 #include <vector>
 
+#if defined(MFLASHKV_BACKEND_HIP)
+#include <hip/hip_runtime.h>
+
+#include "mflashkv/hip.hpp"
+#else
+#include <cuda_runtime.h>
+
 #include "mflashkv/cuda.hpp"
+#endif
 
 namespace {
 
 using namespace mflashkv;
+
+#if defined(MFLASHKV_BACKEND_HIP)
+using namespace mflashkv::hip;
+using GpuStream = hipStream_t;
+using GpuError = hipError_t;
+using GpuMemcpyKind = hipMemcpyKind;
+constexpr GpuError kGpuSuccess = hipSuccess;
+constexpr GpuMemcpyKind kGpuMemcpyH2D = hipMemcpyHostToDevice;
+constexpr GpuMemcpyKind kGpuMemcpyD2H = hipMemcpyDeviceToHost;
+constexpr const char* kBackendName = "hip";
+
+inline GpuError gpu_set_device(int dev) { return hipSetDevice(dev); }
+
+template <typename T>
+inline GpuError gpu_malloc(T** ptr, size_t bytes) {
+  return hipMalloc(reinterpret_cast<void**>(ptr), bytes);
+}
+
+inline GpuError gpu_free(void* ptr) { return hipFree(ptr); }
+
+template <typename T>
+inline GpuError gpu_host_alloc(T** ptr, size_t bytes) {
+  return hipHostMalloc(reinterpret_cast<void**>(ptr), bytes,
+                       hipHostMallocDefault);
+}
+
+inline GpuError gpu_host_free(void* ptr) { return hipHostFree(ptr); }
+
+inline GpuError gpu_stream_create(GpuStream* stream) {
+  return hipStreamCreateWithFlags(stream, hipStreamNonBlocking);
+}
+
+inline GpuError gpu_stream_destroy(GpuStream stream) {
+  return hipStreamDestroy(stream);
+}
+
+inline GpuError gpu_stream_synchronize(GpuStream stream) {
+  return hipStreamSynchronize(stream);
+}
+
+inline GpuError gpu_memcpy_async(void* dst, const void* src, size_t bytes,
+                                 GpuMemcpyKind kind, GpuStream stream) {
+  return hipMemcpyAsync(dst, src, bytes, kind, stream);
+}
+#else
 using namespace mflashkv::cuda;
+using GpuStream = cudaStream_t;
+using GpuError = cudaError_t;
+using GpuMemcpyKind = cudaMemcpyKind;
+constexpr GpuError kGpuSuccess = cudaSuccess;
+constexpr GpuMemcpyKind kGpuMemcpyH2D = cudaMemcpyHostToDevice;
+constexpr GpuMemcpyKind kGpuMemcpyD2H = cudaMemcpyDeviceToHost;
+constexpr const char* kBackendName = "cuda";
+
+inline GpuError gpu_set_device(int dev) { return cudaSetDevice(dev); }
+
+template <typename T>
+inline GpuError gpu_malloc(T** ptr, size_t bytes) {
+  return cudaMalloc(reinterpret_cast<void**>(ptr), bytes);
+}
+
+inline GpuError gpu_free(void* ptr) { return cudaFree(ptr); }
+
+template <typename T>
+inline GpuError gpu_host_alloc(T** ptr, size_t bytes) {
+  return cudaHostAlloc(reinterpret_cast<void**>(ptr), bytes,
+                       cudaHostAllocDefault);
+}
+
+inline GpuError gpu_host_free(void* ptr) { return cudaFreeHost(ptr); }
+
+inline GpuError gpu_stream_create(GpuStream* stream) {
+  return cudaStreamCreateWithFlags(stream, cudaStreamNonBlocking);
+}
+
+inline GpuError gpu_stream_destroy(GpuStream stream) {
+  return cudaStreamDestroy(stream);
+}
+
+inline GpuError gpu_stream_synchronize(GpuStream stream) {
+  return cudaStreamSynchronize(stream);
+}
+
+inline GpuError gpu_memcpy_async(void* dst, const void* src, size_t bytes,
+                                 GpuMemcpyKind kind, GpuStream stream) {
+  return cudaMemcpyAsync(dst, src, bytes, kind, stream);
+}
+#endif
 
 struct BridgeHandle {
   int gpu = 0;
   uint32_t chunk_blocks = 32;
   IoLink link{};
-  cudaStream_t own_stream = nullptr;
+  GpuStream own_stream = nullptr;
   std::mutex mu;
 
   SlabRequest* d_reqs = nullptr;
@@ -49,12 +143,12 @@ struct BridgeHandle {
   int ensure_req_cap(uint32_t n) {
     if (n <= req_cap) return 0;
     if (d_reqs) {
-      cudaFree(d_reqs);
+      (void)gpu_free(d_reqs);
       d_reqs = nullptr;
       req_cap = 0;
     }
     const uint32_t next_cap = n < 64u ? 64u : n;
-    if (cudaMalloc(&d_reqs, next_cap * sizeof(SlabRequest)) != cudaSuccess)
+    if (gpu_malloc(&d_reqs, next_cap * sizeof(SlabRequest)) != kGpuSuccess)
       return -ENOMEM;
     req_cap = next_cap;
     return 0;
@@ -63,17 +157,17 @@ struct BridgeHandle {
   int ensure_stage(size_t bytes) {
     if (bytes <= stage_bytes) return 0;
     if (d_stage) {
-      cudaFree(d_stage);
+      (void)gpu_free(d_stage);
       d_stage = nullptr;
     }
     if (h_stage) {
-      cudaFreeHost(h_stage);
+      (void)gpu_host_free(h_stage);
       h_stage = nullptr;
     }
     stage_bytes = 0;
-    if (cudaMalloc(&d_stage, bytes) != cudaSuccess) return -ENOMEM;
-    if (cudaHostAlloc(&h_stage, bytes, cudaHostAllocDefault) != cudaSuccess) {
-      cudaFree(d_stage);
+    if (gpu_malloc(&d_stage, bytes) != kGpuSuccess) return -ENOMEM;
+    if (gpu_host_alloc(&h_stage, bytes) != kGpuSuccess) {
+      (void)gpu_free(d_stage);
       d_stage = nullptr;
       return -ENOMEM;
     }
@@ -88,7 +182,7 @@ static int run_slabs_impl(BridgeHandle* h, const uint64_t* first_blocks,
                           void* raw_stream, Operation op, bool fua, bool sync) {
   if (!h || !num_slabs || !first_blocks || !block_counts || !gpu_ptrs)
     return -EINVAL;
-  if (cudaSetDevice(h->gpu) != cudaSuccess) return -EIO;
+  if (gpu_set_device(h->gpu) != kGpuSuccess) return -EIO;
   if (int rc = h->ensure_req_cap(num_slabs)) return rc;
 
   std::vector<SlabRequest> h_reqs(num_slabs);
@@ -100,17 +194,18 @@ static int run_slabs_impl(BridgeHandle* h, const uint64_t* first_blocks,
     total_blocks += block_counts[i];
   }
 
-  cudaStream_t stream =
-      raw_stream ? reinterpret_cast<cudaStream_t>(raw_stream) : h->own_stream;
+  GpuStream stream =
+      raw_stream ? reinterpret_cast<GpuStream>(raw_stream) : h->own_stream;
   SlabBatch h_batch{h->link.device, h->d_reqs, num_slabs, h->chunk_blocks,
                     h->d_res};
 
   const auto t0 = std::chrono::steady_clock::now();
-  if (cudaMemcpyAsync(h->d_reqs, h_reqs.data(), num_slabs * sizeof(SlabRequest),
-                      cudaMemcpyHostToDevice, stream) != cudaSuccess)
+  if (gpu_memcpy_async(h->d_reqs, h_reqs.data(),
+                       num_slabs * sizeof(SlabRequest), kGpuMemcpyH2D,
+                       stream) != kGpuSuccess)
     return -EIO;
-  if (cudaMemcpyAsync(h->d_batch, &h_batch, sizeof(SlabBatch),
-                      cudaMemcpyHostToDevice, stream) != cudaSuccess)
+  if (gpu_memcpy_async(h->d_batch, &h_batch, sizeof(SlabBatch), kGpuMemcpyH2D,
+                       stream) != kGpuSuccess)
     return -EIO;
 
   const int rc = run_slab_batches(h->d_batch, 1u, stream, op, fua);
@@ -118,10 +213,10 @@ static int run_slabs_impl(BridgeHandle* h, const uint64_t* first_blocks,
 
   if (sync) {
     IoStatus h_res{};
-    if (cudaMemcpyAsync(&h_res, h->d_res, sizeof(IoStatus),
-                        cudaMemcpyDeviceToHost, stream) != cudaSuccess)
+    if (gpu_memcpy_async(&h_res, h->d_res, sizeof(IoStatus), kGpuMemcpyD2H,
+                         stream) != kGpuSuccess)
       return -EIO;
-    if (cudaStreamSynchronize(stream) != cudaSuccess) return -EIO;
+    if (gpu_stream_synchronize(stream) != kGpuSuccess) return -EIO;
     if (h_res.code != IoCode::Success) {
       std::fprintf(
           stderr, "mflashkv_bridge: slab I/O failed code=%u sct=%u sc=%u\n",
@@ -164,7 +259,7 @@ void* mflashkv_bridge_open(int gpu, uint32_t target_index, uint32_t qid,
   h->gpu = gpu;
   h->chunk_blocks = chunk_blocks ? chunk_blocks : 32u;
 
-  if (cudaSetDevice(gpu) != cudaSuccess) {
+  if (gpu_set_device(gpu) != kGpuSuccess) {
     delete h;
     return nullptr;
   }
@@ -185,10 +280,9 @@ void* mflashkv_bridge_open(int gpu, uint32_t target_index, uint32_t qid,
     return nullptr;
   }
 
-  if (cudaStreamCreateWithFlags(&h->own_stream, cudaStreamNonBlocking) !=
-          cudaSuccess ||
-      cudaMalloc(&h->d_batch, sizeof(SlabBatch)) != cudaSuccess ||
-      cudaMalloc(&h->d_res, sizeof(IoStatus)) != cudaSuccess ||
+  if (gpu_stream_create(&h->own_stream) != kGpuSuccess ||
+      gpu_malloc(&h->d_batch, sizeof(SlabBatch)) != kGpuSuccess ||
+      gpu_malloc(&h->d_res, sizeof(IoStatus)) != kGpuSuccess ||
       h->ensure_req_cap(64u) != 0) {
     (void)mflashkv_bridge_close(h);
     return nullptr;
@@ -203,17 +297,17 @@ void* mflashkv_bridge_open(int gpu, uint32_t target_index, uint32_t qid,
 int mflashkv_bridge_close(void* handle) {
   auto* h = static_cast<BridgeHandle*>(handle);
   if (!h) return 0;
-  (void)cudaSetDevice(h->gpu);
+  (void)gpu_set_device(h->gpu);
   if (h->own_stream) {
-    (void)cudaStreamSynchronize(h->own_stream);
-    (void)cudaStreamDestroy(h->own_stream);
+    (void)gpu_stream_synchronize(h->own_stream);
+    (void)gpu_stream_destroy(h->own_stream);
     h->own_stream = nullptr;
   }
-  if (h->d_stage) cudaFree(h->d_stage);
-  if (h->h_stage) cudaFreeHost(h->h_stage);
-  if (h->d_reqs) cudaFree(h->d_reqs);
-  if (h->d_batch) cudaFree(h->d_batch);
-  if (h->d_res) cudaFree(h->d_res);
+  if (h->d_stage) (void)gpu_free(h->d_stage);
+  if (h->h_stage) (void)gpu_host_free(h->h_stage);
+  if (h->d_reqs) (void)gpu_free(h->d_reqs);
+  if (h->d_batch) (void)gpu_free(h->d_batch);
+  if (h->d_res) (void)gpu_free(h->d_res);
   const int rc = close_link(&h->link);
   delete h;
   return rc;
@@ -222,24 +316,24 @@ int mflashkv_bridge_close(void* handle) {
 int mflashkv_bridge_read_slabs_gpu(void* handle, const uint64_t* first_blocks,
                                    const uint32_t* block_counts,
                                    const uint64_t* gpu_ptrs, uint32_t num_slabs,
-                                   void* cuda_stream, int sync) {
+                                   void* gpu_stream, int sync) {
   return run_slabs_impl(static_cast<BridgeHandle*>(handle), first_blocks,
-                        block_counts, gpu_ptrs, num_slabs, cuda_stream,
+                        block_counts, gpu_ptrs, num_slabs, gpu_stream,
                         Operation::Read, false, sync != 0);
 }
 
-int mflashkv_bridge_sync_stream(void* handle, void* cuda_stream) {
+int mflashkv_bridge_sync_stream(void* handle, void* gpu_stream) {
   auto* h = static_cast<BridgeHandle*>(handle);
   if (!h) return -EINVAL;
   if (!h->async_pending) return 0;
-  if (cudaSetDevice(h->gpu) != cudaSuccess) return -EIO;
-  cudaStream_t stream =
-      cuda_stream ? reinterpret_cast<cudaStream_t>(cuda_stream) : h->own_stream;
+  if (gpu_set_device(h->gpu) != kGpuSuccess) return -EIO;
+  GpuStream stream =
+      gpu_stream ? reinterpret_cast<GpuStream>(gpu_stream) : h->own_stream;
   IoStatus h_res{};
-  if (cudaMemcpyAsync(&h_res, h->d_res, sizeof(IoStatus),
-                      cudaMemcpyDeviceToHost, stream) != cudaSuccess)
+  if (gpu_memcpy_async(&h_res, h->d_res, sizeof(IoStatus), kGpuMemcpyD2H,
+                       stream) != kGpuSuccess)
     return -EIO;
-  if (cudaStreamSynchronize(stream) != cudaSuccess) return -EIO;
+  if (gpu_stream_synchronize(stream) != kGpuSuccess) return -EIO;
   const auto t1 = std::chrono::steady_clock::now();
   const uint64_t elapsed_ns = static_cast<uint64_t>(
       std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - h->async_t0)
@@ -261,10 +355,10 @@ int mflashkv_bridge_sync_stream(void* handle, void* cuda_stream) {
 int mflashkv_bridge_write_slabs_gpu(void* handle, const uint64_t* first_blocks,
                                     const uint32_t* block_counts,
                                     const uint64_t* gpu_ptrs,
-                                    uint32_t num_slabs, void* cuda_stream,
+                                    uint32_t num_slabs, void* gpu_stream,
                                     int fua, int sync) {
   return run_slabs_impl(static_cast<BridgeHandle*>(handle), first_blocks,
-                        block_counts, gpu_ptrs, num_slabs, cuda_stream,
+                        block_counts, gpu_ptrs, num_slabs, gpu_stream,
                         Operation::Write, fua != 0, sync != 0);
 }
 
@@ -273,7 +367,7 @@ int mflashkv_bridge_read_host(void* handle, uint64_t first_block,
   auto* h = static_cast<BridgeHandle*>(handle);
   if (!h || !block_count || !host_dst) return -EINVAL;
   std::lock_guard<std::mutex> lock(h->mu);
-  if (cudaSetDevice(h->gpu) != cudaSuccess) return -EIO;
+  if (gpu_set_device(h->gpu) != kGpuSuccess) return -EIO;
   constexpr uint32_t kMaxStageBlocks = 1024u;  // 4 MiB VRAM cap per queue
   const uint32_t stage_blocks =
       block_count < kMaxStageBlocks ? block_count : kMaxStageBlocks;
@@ -292,9 +386,9 @@ int mflashkv_bridge_read_host(void* handle, uint64_t first_block,
                                   Operation::Read, false, true);
     if (rc) return rc;
     const size_t bytes = static_cast<size_t>(n) * kBlockBytes;
-    if (cudaMemcpyAsync(h->h_stage, h->d_stage, bytes, cudaMemcpyDeviceToHost,
-                        h->own_stream) != cudaSuccess ||
-        cudaStreamSynchronize(h->own_stream) != cudaSuccess)
+    if (gpu_memcpy_async(h->h_stage, h->d_stage, bytes, kGpuMemcpyD2H,
+                         h->own_stream) != kGpuSuccess ||
+        gpu_stream_synchronize(h->own_stream) != kGpuSuccess)
       return -EIO;
     std::memcpy(dst + static_cast<size_t>(done) * kBlockBytes, h->h_stage,
                 bytes);
@@ -309,7 +403,7 @@ int mflashkv_bridge_write_host(void* handle, uint64_t first_block,
   auto* h = static_cast<BridgeHandle*>(handle);
   if (!h || !block_count || !host_src) return -EINVAL;
   std::lock_guard<std::mutex> lock(h->mu);
-  if (cudaSetDevice(h->gpu) != cudaSuccess) return -EIO;
+  if (gpu_set_device(h->gpu) != kGpuSuccess) return -EIO;
   constexpr uint32_t kMaxStageBlocks = 1024u;  // 4 MiB VRAM cap per queue
   const uint32_t stage_blocks =
       block_count < kMaxStageBlocks ? block_count : kMaxStageBlocks;
@@ -326,8 +420,8 @@ int mflashkv_bridge_write_host(void* handle, uint64_t first_block,
     const size_t bytes = static_cast<size_t>(n) * kBlockBytes;
     std::memcpy(h->h_stage, src + static_cast<size_t>(done) * kBlockBytes,
                 bytes);
-    if (cudaMemcpyAsync(h->d_stage, h->h_stage, bytes, cudaMemcpyHostToDevice,
-                        h->own_stream) != cudaSuccess)
+    if (gpu_memcpy_async(h->d_stage, h->h_stage, bytes, kGpuMemcpyH2D,
+                         h->own_stream) != kGpuSuccess)
       return -EIO;
     const uint64_t lba = first_block + done;
     const int rc = run_slabs_impl(h, &lba, &n, &gpu_ptr, 1u, h->own_stream,
@@ -358,5 +452,7 @@ void mflashkv_bridge_reset_stats(void* handle) {
   h->stats.depth = depth;
   h->stats.chunk_blocks = chunk;
 }
+
+const char* mflashkv_bridge_backend(void) { return kBackendName; }
 
 }  // extern "C"

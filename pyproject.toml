@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mflashkv-vllm"
 version = "0.1.0"
-description = "MFlashKV raw-NVMe secondary KV-cache offload tier plugin for vLLM and ReVolta"
+description = "MFlashKV raw-NVMe secondary KV-cache offload tier plugin for vLLM and ReVolta (CUDA & ROCm/HIP)"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
@@ -14,7 +14,7 @@ authors = [
     { name = "Gabriel Tremblay" },
     { name = "Inscora" },
 ]
-keywords = ["vllm", "revolta", "mflashkv", "nvme", "kv-cache", "llm", "cuda"]
+keywords = ["vllm", "revolta", "mflashkv", "nvme", "kv-cache", "llm", "cuda", "rocm", "hip", "rdna"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
