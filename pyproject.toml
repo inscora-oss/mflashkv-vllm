@@ -1,0 +1,54 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mflashkv-vllm"
+version = "0.1.0"
+description = "MFlashKV raw-NVMe secondary KV-cache offload tier plugin for vLLM and ReVolta"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.10"
+authors = [
+    { name = "Gabriel Tremblay" },
+    { name = "Inscora" },
+]
+keywords = ["vllm", "revolta", "mflashkv", "nvme", "kv-cache", "llm", "cuda"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "numpy",
+]
+
+[project.urls]
+Homepage = "https://github.com/inscora-oss/mflashkv-vllm"
+Repository = "https://github.com/inscora-oss/mflashkv-vllm"
+Issues = "https://github.com/inscora-oss/mflashkv-vllm/issues"
+
+[project.entry-points."vllm.general_plugins"]
+mflashkv = "mflashkv_vllm:register"
+
+[tool.setuptools.packages.find]
+include = ["mflashkv_vllm*"]
+
+[tool.setuptools.package-data]
+mflashkv_vllm = ["*.so"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

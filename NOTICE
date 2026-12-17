@@ -1,0 +1,21 @@
+mflashkv-vllm
+Copyright 2026 Inscora and contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This project integrates with and builds upon:
+
+1. MiniMax-AI/MFlashKV (MIT License)
+   https://github.com/MiniMax-AI/MFlashKV
+   Original GPU-initiated direct NVMe transport and kernel target module.
+
+2. inscora-oss/MFlashKV-PLE-sm70 (MIT License)
+   https://github.com/inscora-oss/MFlashKV-PLE-sm70
+   SM70-SM90+ CUDA local NVMe port, consumer/DRAM-less NVMe shadow-doorbell
+   support, and multi-page PRP-list slab streaming (run_slab_batches).
+
+3. vLLM and ReVolta (Apache License 2.0)
+   https://github.com/vllm-project/vllm
+   https://github.com/Leonccaa/ReVolta
+   Secondary KV-cache tiering interfaces (TieringOffloadingSpec,
+   SecondaryTierFactory, DualQueueThreadPool) and general plugin entry points.
