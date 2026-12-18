@@ -222,6 +222,17 @@ Enable the tier in `--kv-transfer-config` using `OffloadingConnector` and `Tieri
 
 ---
 
+## Scheduler Compatibility Patches
+
+At registration time, `mflashkv_vllm.register()` inspects `OffloadingConnectorScheduler` and applies two guarded, self-disabling compatibility patches when the underlying vLLM / ReVolta build exhibits them:
+
+1. **Sliding-window / Mamba cold promotion stop (`_sliding_window_lookup`):** Upstream treats a deferred lookup (`None`, which `TieringOffloadingManager` returns once a secondary-tier promotion is queued) as `False`, causing `_sliding_window_lookup` to scan all the way back to block `0` and promote every historical Mamba/SWA/draft block from NVMe into CPU. On long multi-turn conversations this saturates the primary CPU tier and aborts the restore to `0` hits. The patch treats `None` as a tentative hit so only the trailing `sliding_window_size` blocks are promoted.
+2. **Orphaned-promotion rollback (`_lookup`):** If `_lookup()` still returns `0` (e.g. primary CPU tier saturated by a prompt larger than `cpu_bytes_to_use`), any unsubmitted promotions queued for that request in `TieringOffloadingManager._pending_load_submissions` are rolled back immediately instead of executing wasted NVMe reads.
+
+Both patches verify parameter signatures and inspect the target AST before patching, and skip cleanly if upstream has already fixed or refactored the method. Set `MFLASHKV_DISABLE_SCHEDULER_PATCH=1` to opt out completely.
+
+---
+
 ## Development & Tests
 
 CPU-only unit tests use an in-memory mock bridge and require no GPU or NVMe device:

@@ -29,14 +29,17 @@ def register() -> None:
 
     if "mflashkv" in SecondaryTierFactory._registry:
         logger.debug("mflashkv secondary tier is already registered.")
-        return
+    else:
+        SecondaryTierFactory.register_tier(
+            "mflashkv",
+            "mflashkv_vllm.manager",
+            "MFlashKVTierManager",
+        )
+        logger.info("Registered mflashkv raw-NVMe secondary KV-offload tier plugin.")
 
-    SecondaryTierFactory.register_tier(
-        "mflashkv",
-        "mflashkv_vllm.manager",
-        "MFlashKVTierManager",
-    )
-    logger.info("Registered mflashkv raw-NVMe secondary KV-offload tier plugin.")
+    from mflashkv_vllm.compat import apply_scheduler_compat_patches
+
+    apply_scheduler_compat_patches()
 
 
 __all__ = ["__version__", "register"]
